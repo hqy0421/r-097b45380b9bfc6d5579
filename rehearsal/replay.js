@@ -19,6 +19,7 @@ export function replayPlan(run, slot, surface, busy) {
   const reasons = [];
   const requirements = [];
   if (!run || !slot || !surface) return { ok: false, requirements, reasons: ["缺少场次或本席画面"] };
+  if (run.joint) reasons.push("双席交接场不支持单席复排");
   if (run.state === "running") reasons.push("请等待该场结束");
   if (run.seat !== slot.seat) reasons.push("原场单属于另一席");
   if (slot.phase !== "ready") reasons.push("请接通本席");

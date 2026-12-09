@@ -1,4 +1,5 @@
 import { getProgram, programList } from "../rehearsal/programs.js";
+import { getProfile } from "../contract/profiles.js";
 import { valueLabel } from "../contract/catalog.js";
 import { button, chooser, clockText, element, fold, listRows, outcome, pill, section, table, wrap } from "./elements.js";
 
@@ -8,6 +9,9 @@ const states = {
   failed: "未通过",
   passed: "已走完"
 };
+function seatName(seat) {
+  return getProfile(seat).title;
+}
 function resultDetails(result) {
   const rows = result.differences.map(item => [
     item.title,
@@ -22,6 +26,19 @@ function resultDetails(result) {
     rows.length ? listRows(rows, "") : null
   );
 }
+function stepWaiting(run, index) {
+  if (run.state !== "running") return "未执行";
+  const step = run.program.steps[index];
+  const pending = run.program.steps
+    .map((item, cursor) => ({ item, cursor }))
+    .filter(({ item, cursor }) => item.join === step.join && !run.results[cursor]);
+  if (!pending.length || run.index > index) return "未执行";
+  if (step.join) {
+    const names = pending.map(({ item }) => seatName(item.seat)).join("、");
+    return "交接等候 · " + names;
+  }
+  return "等候中";
+}
 function runCard(run) {
   if (!run) return element("p", "empty", "本席还没有排练记录。");
   const line = wrap("div", "seat-title",
@@ -33,17 +50,21 @@ function runCard(run) {
   for (const [index, step] of run.program.steps.entries()) {
     const result = run.results[index];
     const item = element("li");
-    const description = element("span", "", step.title);
+    const description = element("span", "",
+      (run.joint ? seatName(step.seat) + " · " : "") + step.title +
+      (step.join ? " · 交接走位" : ""));
     if (result) {
-      item.append(fold(step.title, wrap("div", "", outcome(result.status), resultDetails(result))));
+      item.append(fold(description.textContent, wrap("div", "", outcome(result.status), resultDetails(result))));
     } else {
-      item.append(description, element("small", "", index === run.index && run.state === "running" ? "等候中" : "未执行"));
+      item.append(description, element("small", "", stepWaiting(run, index)));
     }
     steps.append(item);
   }
   return wrap("article", "run", line, steps,
     element("p", "muted", run.reason || "等待本步交付"),
-    element("small", "caption", clockText(run.started) + " · 席次 " + run.instance)
+    element("small", "caption", clockText(run.started) +
+      (run.joint ? " · 双席 · 席次 " + run.seats.map(seat => seatName(seat) + " " + run.instances.get(seat)).join(" / ")
+        : " · 席次 " + run.instance))
   );
 }
 export function rehearsalPane(state, preferences, bench, update) {
@@ -57,9 +78,9 @@ export function rehearsalPane(state, preferences, bench, update) {
     });
   const steps = selected.steps.map((step, index) => [
     index + 1,
-    step.title,
+    (selected.joint ? seatName(step.seat) + " · " : "") + step.title,
     outcome(step.status),
-    step.reuse === undefined ? "新交付" : "沿用第 " + (step.reuse + 1) + " 步"
+    step.join ? "交接组 · " + step.join : step.reuse === undefined ? "新交付" : "沿用第 " + (step.reuse + 1) + " 步"
   ]);
   const history = state.completed.map(run => fold("场 " + run.id + " · " + run.title, runCard(run)));
   const controls = wrap("div", "commands",

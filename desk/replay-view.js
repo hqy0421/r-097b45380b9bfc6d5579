@@ -8,12 +8,13 @@ function optionsFor(runs) {
   }));
 }
 export function replayPane(state, preferences, bench, update) {
-  if (!state.completed.length) {
-    return section("原单复排", element("p", "empty", "结束一场排练后，可按当时的原单重新排练。"));
+  const replayable = state.completed.filter(run => !run.joint);
+  if (!replayable.length) {
+    return section("原单复排", element("p", "empty", "结束一场单席排练后，可按当时的原单重新排练。"));
   }
-  const run = state.completed.find(item => item.id === preferences.replay) ?? state.completed[0];
+  const run = replayable.find(item => item.id === preferences.replay) ?? replayable[0];
   const verdict = replayPlan(run, state.slot, state.surface, bench.runner.active.has(state.seat));
-  const select = chooser("要复排的场次", optionsFor(state.completed), run.id, id => {
+  const select = chooser("要复排的场次", optionsFor(replayable), run.id, id => {
     preferences.replay = Number(id);
     update();
   });

@@ -238,3 +238,145 @@ test("跨宿主页的引证编号偶然相同不会成为同一回执", () => {
   assert.equal(compareArchived(left, right).count.shared, 0);
   assert.equal(compareArchived(left, right).count.independent, 4);
 });
+test("双席交接：首步即发，交接组须双席确认且回执可乱序", () => {
+  const { bench, peers, send, drain } = setup();
+  assert.equal(bench.start("guide", "handoff").ok, true);
+  // 讲解席首步立即下发，展陈席此时还没有任何交付
+  assert.equal(peers.studio.out.some(item => item.packet.kind === "issue"), false);
+  assert.equal(peers.guide.out.filter(item => item.packet.kind === "issue").length, 1);
+  let run = bench.runner.latest("guide");
+  assert.equal(run.state, "running");
+
+  // 讲解席完成首步后，交接组同时向两席发件
+  const firstIssue = peers.guide.out.find(item => item.packet.kind === "issue").packet;
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(firstIssue) });
+  const studioIssue = peers.studio.out.find(item => item.packet.kind === "issue").packet;
+  const guideJoin = peers.guide.out.find(item =>
+    item.packet.kind === "issue" && item.packet.action === "section" &&
+    item.packet.value === "ridge").packet;
+  assert.deepEqual([studioIssue.seat, studioIssue.action], ["studio", "lighting"]);
+  assert.equal(guideJoin.seat, "guide");
+
+  // 讲解席先确认落位，展陈席尚未点选：仍在交接等候，后续讲解步不发
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(guideJoin) });
+  run = bench.runner.latest("guide");
+  assert.equal(run.state, "running");
+  assert.equal(run.results.filter(Boolean).length, 2);
+  assert.equal(bench.runner.latest("studio").results.filter(Boolean).length, 2);
+  assert.equal(peers.guide.out.filter(item => item.packet.kind === "issue").length, 2);
+
+  // 展陈席迟到的确认不影响结果，随后才发后续讲解步
+  bench.receive({ origin, source: peers.studio.peer, data: intentFrom(studioIssue) });
+  assert.equal(peers.guide.out.filter(item => item.packet.kind === "issue").length, 3);
+  run = drain("guide");
+  assert.equal(run.state, "passed");
+  assert.equal(run.results.length, 4);
+  assert.equal(bench.surfaces.read("studio").lighting, "amber");
+  assert.deepEqual(
+    [bench.surfaces.read("guide").section, bench.surfaces.read("guide").focus],
+    ["ridge", "fern"]
+  );
+  assert.equal(bench.runner.active.size, 0);
+  assert.equal(bench.runner.latest("studio").id, run.id);
+});
+test("一席重送只记重复回执，不能替另一席完成交接走位", () => {
+  const { bench, peers, send, drain } = setup();
+  bench.start("guide", "handoff");
+  // 只放讲解席首步，使两席进入交接等候
+  const firstIssue = peers.guide.out.find(item => item.packet.kind === "issue").packet;
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(firstIssue) });
+  const studioIssue = studioJoinOf(peers);
+  const guideJoin = peers.guide.out.find(item =>
+    item.packet.kind === "issue" && item.packet.value === "ridge").packet;
+
+  // 展陈席先完成自己的交接点选
+  assert.equal(send("studio", studioIssue.id, studioIssue.action, studioIssue.value).ack.status, "applied");
+  // 同号重送只是重复回执，不替仍在等待的讲解席完成落位
+  assert.equal(send("studio", studioIssue.id, studioIssue.action, studioIssue.value).ack.status, "duplicate");
+  let run = bench.runner.latest("studio");
+  assert.equal(run.state, "running");
+  assert.equal(run.results.some(item => item.id === guideJoin.id), false);
+  // 讲解席重送自己的旧交付，同样不能完成展陈席一侧的走位
+  assert.equal(send("guide", 2, "section", "coast").ack.status, "duplicate");
+  assert.equal(bench.runner.latest("studio").state, "running");
+
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(guideJoin) });
+  run = drain("guide");
+  assert.equal(run.state, "passed");
+});
+test("任一席画面不符合该席约定，整场停演，他席已生效画面保持", () => {
+  const { bench, peers, send } = setup();
+  bench.start("guide", "handoff");
+  const firstIssue = peers.guide.out.find(item => item.packet.kind === "issue").packet;
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(firstIssue) });
+  const studioIssue = studioJoinOf(peers);
+  // 子页先以另一交付号把光色落成琥珀；runner 的原交付再到只能记画面相同，
+  // 回执结论与约定的 applied 不符
+  send("studio", 9, "lighting", "amber");
+  assert.equal(send("studio", studioIssue.id, "lighting", "amber").ack.status, "unchanged");
+  const run = bench.runner.latest("studio");
+  assert.equal(run.state, "failed");
+  assert.equal(run.reason, "交付结论或展签画面与该步约定不同");
+  assert.equal(bench.runner.active.size, 0);
+  // 讲解席已完成的首步画面与展陈席已生效画面都不受停演影响
+  assert.equal(bench.surfaces.read("guide").section, "coast");
+  assert.equal(bench.surfaces.read("studio").lighting, "amber");
+});
+test("交接等候期间换席只终止该场，他席画面保持，新子页不接手旧等待", () => {
+  const { bench, peers } = setup();
+  bench.start("guide", "handoff");
+  const firstIssue = peers.guide.out.find(item => item.packet.kind === "issue").packet;
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(firstIssue) });
+  const oldInstance = peers.studio.slot.instance;
+  const oldIssue = studioJoinOf(peers);
+
+  const slot = bench.mount("studio", peers.studio.peer);
+  assert.ok(slot.instance > oldInstance);
+  bench.receive({ origin, source: peers.studio.peer, data: envelope("hello", "studio", slot.instance) });
+
+  const run = bench.runner.latest("guide");
+  assert.equal(run.state, "stopped");
+  assert.equal(bench.runner.active.size, 0);
+  // 另一席已生效画面保持；换上来的子页回到起场画面
+  assert.equal(bench.surfaces.read("guide").section, "coast");
+  assert.equal(bench.surfaces.read("studio").lighting, "paper");
+  // 旧实例的迟到回执找不到对应场次，新实例不接手
+  bench.receive({
+    origin,
+    source: peers.studio.peer,
+    data: envelope("intent", "studio", oldInstance, {
+      id: oldIssue.id, action: oldIssue.action, value: oldIssue.value
+    })
+  });
+  assert.equal(bench.runner.latest("studio").state, "stopped");
+});
+test("双席交接等候回执超时，整场未通过且不消费后续步", () => {
+  const { bench, peers, advanceTime } = setup();
+  assert.equal(bench.start("guide", "handoff").ok, true);
+  // 只放讲解席首步，让交接组停在等候中
+  const firstIssue = peers.guide.out.find(item => item.packet.kind === "issue").packet;
+  bench.receive({ origin, source: peers.guide.peer, data: intentFrom(firstIssue) });
+  assert.equal(peers.studio.out.some(item => item.packet.kind === "issue"), true);
+  advanceTime(5000);
+  bench.runner.expire();
+  const run = bench.runner.latest("guide");
+  assert.equal(run.state, "failed");
+  assert.equal(run.results.length, 1);
+  assert.equal(bench.runner.active.size, 0);
+});
+test("双席剧目须两席都接通且起场画面相符，任一席忙则不开场", () => {
+  const { bench } = setup();
+  assert.equal(bench.runner.eligible("handoff", bench.registry.read("guide"),
+    bench.surfaces.read("guide")).ok, true);
+  assert.equal(bench.toggle("studio"), true);
+  const blocked = bench.runner.eligible("handoff", bench.registry.read("guide"),
+    bench.surfaces.read("guide"));
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.reasons.some(reason => reason.includes("展陈台")));
+  assert.equal(bench.start("guide", "handoff").ok, false);
+  assert.equal(bench.toggle("studio"), true);
+  assert.equal(bench.start("guide", "handoff").ok, true);
+});
+function studioJoinOf(peers) {
+  return peers.studio.out.find(item => item.packet.kind === "issue").packet;
+}

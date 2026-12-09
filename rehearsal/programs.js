@@ -43,6 +43,22 @@ function guideLimits() {
     step("lighting", "amber", "denied", { lighting: "paper" })
   ];
 }
+function handoffProof() {
+  return [
+    step("section", "coast", "applied", { section: "coast", focus: "shell" }),
+    {
+      ...step("lighting", "amber", "applied", { lighting: "amber" }),
+      seat: "studio",
+      join: "handoff"
+    },
+    {
+      ...step("section", "ridge", "applied", { section: "ridge", focus: "stone" }),
+      seat: "guide",
+      join: "handoff"
+    },
+    step("focus", "fern", "applied", { focus: "fern" })
+  ];
+}
 const programs = {
   mounting: {
     title: "山脊布展",
@@ -78,11 +94,22 @@ const programs = {
     seat: "guide",
     start: { ...getProfile("guide").start },
     steps: guideLimits
+  },
+  handoff: {
+    title: "双席交接走位",
+    purpose: "讲解席先转入海岸；交接处须展陈席琥珀落位与讲解席山脊点选双双确认后，才发后续讲解步。",
+    seat: "guide",
+    joint: ["studio", "guide"],
+    start: {
+      studio: { ...getProfile("studio").start },
+      guide: { ...getProfile("guide").start }
+    },
+    steps: handoffProof
   }
 };
 export function programList(seat) {
   return Object.entries(programs)
-    .filter(([, entry]) => entry.seat === seat)
+    .filter(([, entry]) => entry.joint?.includes(seat) ?? entry.seat === seat)
     .map(([key, entry]) => ({ key, title: entry.title, purpose: entry.purpose }));
 }
 export function getProgram(key) {
@@ -91,11 +118,15 @@ export function getProgram(key) {
   return {
     key,
     seat: entry.seat,
+    joint: entry.joint ? [...entry.joint] : null,
     title: entry.title,
     purpose: entry.purpose,
-    start: { ...entry.start },
+    start: entry.joint
+      ? Object.fromEntries(entry.joint.map(seat => [seat, { ...entry.start[seat] }]))
+      : { ...entry.start },
     steps: entry.steps().map(item => ({
       ...item,
+      seat: item.seat ?? entry.seat,
       title: actionInfo(item.action).title + " · " + valueLabel(item.value)
     }))
   };

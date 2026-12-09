@@ -17,7 +17,15 @@ export class Workbench {
     this.surfaces = new SurfaceStore();
     this.ledger = new DeliveryLedger();
     this.intake = new MessageIntake(this.registry, this.surfaces, this.ledger, clock);
-    this.runner = new RehearsalRunner(clock, packet => this.registry.post(packet));
+    this.runner = new RehearsalRunner(
+      clock,
+      packet => this.registry.post(packet),
+      5000,
+      {
+        readSlot: seat => this.registry.read(seat),
+        readSurface: seat => this.surfaces.read(seat)
+      }
+    );
     this.shelf = new SampleShelf(storage);
     this.notices = new Map();
   }

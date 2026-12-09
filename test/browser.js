@@ -157,6 +157,35 @@ try {
   await button("view-cues").click();
   await button("library-open").click();
   assert.ok(await page.getByRole("table", { name: "走台推演" }).isVisible());
+
+  // 双席交接走位：开场门槛与真实双席成功路径（屏障、乱序、重送、停演由模型单测覆盖）
+  await button("select-guide").click();
+  await button("view-rehearsal").click();
+  await page.getByLabel("剧目").selectOption("handoff");
+  // 两席都接通且起场画面相符时才能开场
+  assert.equal(await button("start").isDisabled(), false);
+  await button("select-studio").click();
+  await button("toggle").click();
+  await active("studio").locator("main[data-phase=paused]").waitFor();
+  await button("select-guide").click();
+  assert.equal(await button("start").isDisabled(), true);
+  assert.ok(await page.getByText(/展陈台/).first().isVisible());
+  await button("select-studio").click();
+  await button("toggle").click();
+  await ready("studio");
+  await button("select-guide").click();
+  assert.equal(await button("start").isDisabled(), false);
+
+  await button("start").click();
+  const handoffCard = page.locator(".run").filter({ hasText: "双席交接走位" }).first();
+  await handoffCard.locator("[data-run-state=passed]").waitFor();
+  await handoffCard.getByText("展陈台 · 展台光色 · 琥珀 · 交接走位").waitFor();
+  await handoffCard.getByText("讲解席 · 切换展区 · 山脊 · 交接走位").waitFor();
+  assert.equal(await page.locator(".canvas").getAttribute("data-section"), "ridge");
+  assert.equal(await page.locator(".canvas .tag.active").getAttribute("data-card"), "fern");
+  await button("select-studio").click();
+  assert.ok(await page.locator(".canvas.amber").first().isVisible());
+
   assert.deepEqual(errors, []);
   assert.deepEqual(badResponses, []);
   const report = {
